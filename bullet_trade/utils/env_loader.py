@@ -187,6 +187,20 @@ def get_data_provider_config() -> dict:
             'port': get_env_int('QMT_SERVER_PORT', 58620),
             'token': get_env('QMT_SERVER_TOKEN'),
             'tls_cert': get_env('QMT_SERVER_TLS_CERT'),
+        },
+        'mysql': {
+            'host': get_env('MYSQL_HOST'),
+            'port': get_env_int('MYSQL_PORT', 3306),
+            'user': get_env('MYSQL_USER'),
+            'password': get_env('MYSQL_PASSWORD'),
+            'database': get_env('MYSQL_DATABASE'),
+            'charset': get_env('MYSQL_CHARSET', 'utf8mb4'),
+            'data_dir': get_env('QMT_DATA_PATH'),
+            'auto_download': get_env_optional_bool('MINIQMT_AUTO_DOWNLOAD'),
+            'market': get_env('MINIQMT_MARKET'),
+            'cache_dir': cache_dir_for('miniqmt'),
+            'tushare_token': get_env('TUSHARE_TOKEN'),
+            'tushare_custom_url': get_env('TUSHARE_CUSTOM_URL'),
         }
     }
 

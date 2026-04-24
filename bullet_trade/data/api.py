@@ -48,6 +48,9 @@ def _normalize_provider_name(name: Optional[str]) -> str:
         return "miniqmt"
     if lowered in ("qmt-remote", "remote-qmt", "remote_qmt"):
         return "remote_qmt"
+    if lowered in ("mysql"):
+        return "mysql"
+    
     return lowered
 
 
@@ -58,7 +61,6 @@ def _create_provider(provider_name: Optional[str] = None, overrides: Optional[Di
     config = get_data_provider_config()
     target = _normalize_provider_name(provider_name or config.get('default') or 'jqdata')
     overrides = overrides or {}
-
     if target == 'jqdata':
         from .providers.jqdata import JQDataProvider
         provider_cfg = dict(config.get('jqdata', {}) or {})
@@ -79,7 +81,12 @@ def _create_provider(provider_name: Optional[str] = None, overrides: Optional[Di
         provider_cfg = dict(config.get('remote_qmt', {}) or {})
         provider_cfg.update(overrides)
         return RemoteQmtProvider(provider_cfg)
-
+    if target in ('mysql'):
+        from .providers.mysql import MySQLProvider
+        provider_cfg = dict(config.get('mysql', {}) or {})
+        provider_cfg.update(overrides)
+        return MySQLProvider(provider_cfg)
+    
     raise ValueError(f"未知的数据提供者: {provider_name}")
 
 
