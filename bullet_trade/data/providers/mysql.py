@@ -4,9 +4,11 @@ import os
 from datetime import datetime, date as Date
 from typing import Any, Dict, List, Optional, Union, Tuple
 
+from numpy.random import f
 import pandas as pd
 import logging
 import arrow
+import time
 
 from .base import DataProvider
 from ..cache import CacheManager
@@ -312,7 +314,7 @@ class MySQLProvider(DataProvider):
         prefer_engine: bool = False,
         force_no_engine: bool = False,
     ) -> pd.DataFrame:
-        logger.error(f"get_price: security={security}, start_date={start_date}, end_date={end_date}, frequency={frequency}, count={count}, panel={panel}, fill_paused={fill_paused}, pre_factor_ref_date={pre_factor_ref_date}, prefer_engine={prefer_engine}, force_no_engine={force_no_engine}") 
+        check_start = time.time()
         securities = security if isinstance(security, (list, tuple)) else [security]
         frames: Dict[str, pd.DataFrame] = {}
         normalized_map: Dict[str, str] = {}
@@ -323,7 +325,8 @@ class MySQLProvider(DataProvider):
             normalized_map[sec] = normalized
             if normalized not in unique_normalized:
                 unique_normalized.append(normalized)
-
+        check_end = time.time()
+        logger.error(f"111111[get_price] 检查耗时: {(check_end - check_start)*1000:.2f}ms")
        
         cached_frames: Dict[str, pd.DataFrame] = {}
         for normalized in unique_normalized:
@@ -352,16 +355,20 @@ class MySQLProvider(DataProvider):
                     pre_factor_ref_date=kw.get("pre_factor_ref_date"),
                 )
             try:
-                cached_frames[normalized] = self._cache.cached_call("get_price", kwargs, _fetch_single, result_type="df")
+                cached_frames[normalized] = _fetch_single(kwargs)#self._cache.cached_call("get_price", kwargs, _fetch_single, result_type="df")
             except Exception:
                 import traceback
                 traceback.print_exc()
                 cached_frames[normalized] = pd.DataFrame()
-
+        check_end = time.time()
+        logger.error(f"222222[get_price] 检查耗时: {(check_end - check_start)*1000:.2f}ms")
+        
         for sec in securities:
             normalized = normalized_map[sec]
             frames[sec] = cached_frames[normalized].copy()
-
+        check_end = time.time()
+        logger.error(f"333333[get_price] 检查耗时: {(check_end - check_start)*1000:.2f}ms")
+        
         if len(frames) == 1:
             return next(iter(frames.values()))
         if panel:
@@ -372,6 +379,8 @@ class MySQLProvider(DataProvider):
             tmp = df.copy()
             tmp["code"] = sec
             rows.append(tmp)
+        check_end = time.time()
+        
         return pd.concat(rows, axis=0)
 
     def _get_price_single(
@@ -391,102 +400,105 @@ class MySQLProvider(DataProvider):
         period = self._normalize_period(frequency)
         start_str = self._format_time(start_date, period)
         end_str = self._format_time(end_date, period)
-        #如果有count，需要向前调整start_date，尽量多取数据
-        tuning_bars = 10 #调和日期，在count的基础上再向前推10个bars
-        if count is not None:
-            if period == "1d":
-                if arrow.get(self.backtest_start_end_date[0]) > arrow.get(end_date).shift(days=-int(count)-tuning_bars):
-                    self.backtest_start_end_date[0] = arrow.get(end_date).shift(days=-int(count)-tuning_bars).strftime("%Y-%m-%d %H:%M:%S")
-            elif period == "1m":
-                if arrow.get(self.backtest_start_end_date[0]) > arrow.get(end_date).shift(minutes=-int(count)-tuning_bars):
-                    self.backtest_start_end_date[0] = arrow.get(end_date).shift(minutes=-int(count)-tuning_bars).strftime("%Y-%m-%d %H:%M:%S")
-        elif start_date is not None:
-            if period == "1d":
-                if arrow.get(self.backtest_start_end_date[0]) > arrow.get(start_date).shift(days=-tuning_bars):
-                    self.backtest_start_end_date[0] = arrow.get(start_date).shift(days=-tuning_bars).strftime("%Y-%m-%d %H:%M:%S")
-            elif period == "1m":
-                if arrow.get(self.backtest_start_end_date[0]) > arrow.get(start_date).shift(minutes=-tuning_bars):
-                    self.backtest_start_end_date[0] = arrow.get(start_date).shift(minutes=-tuning_bars).strftime("%Y-%m-%d %H:%M:%S")
-        if arrow.get(end_date) > arrow.get(self.backtest_start_end_date[1]):
-            logger.error(f"end_date={end_date}大于backtest_end_date={self.backtest_start_end_date[1]}")
-            self.backtest_start_end_date[1] = arrow.get(end_date).shift(days=1).strftime("%Y-%m-%d %H:%M:%S")
         
-        if period not in self.cached_frames.keys():
-            self.cached_frames[period] = pd.DataFrame(columns = ['stock_code','trade_date','open', 'high', 'low', 'close', 'volume', 'amount'])
-        #""""""""""""""""""""""""
-        #查询缓存是否命中
-        #""""""""""""""""""""""""
-        def query_if_cached(security, period, start_date, end_date):
-            if security in self.cached_frames[period].stock_code.values:
-                tmpdf = self.cached_frames[period]
-                tmpdf = tmpdf[tmpdf.stock_code == security]
-                trade_date_min = tmpdf['trade_date'].min()
-                trade_date_max = tmpdf['trade_date'].max()
-                if start_date is not None:
-                    if trade_date_min <= start_date and trade_date_max >= end_date:
-                        return True
-                else:
-                    if trade_date_max >= end_date:
-                        return True
-                logger.error(f"未命中缓存，查询数据库{security}的{period}数据，trade_date_min={trade_date_min}, trade_date_max={trade_date_max}, start_date={start_date}, end_date={end_date}")
-            return False
-        #""""""""""""""""""""""""
-        #获取缓存数据
-        #""""""""""""""""""""""""
-        def get_cached_df(security, period, start_date, end_date):
-            if start_date is not None:
-                return self.cached_frames[period][(self.cached_frames[period].trade_date >= start_date) \
-                                        & (self.cached_frames[period].trade_date <= end_date) \
-                                            & (self.cached_frames[period].stock_code == security)]
-            else:
-                return self.cached_frames[period][(self.cached_frames[period].trade_date <= end_date) \
-                                            & (self.cached_frames[period].stock_code == security)]
-        #""""""""""""""""""""""""
+        ""
+        # #如果有count，需要向前调整start_date，尽量多取数据
+        # tuning_bars = 10 #调和日期，在count的基础上再向前推10个bars
+        # if count is not None:
+        #     if period == "1d":
+        #         if arrow.get(self.backtest_start_end_date[0]) > arrow.get(end_date).shift(days=-int(count)-tuning_bars):
+        #             self.backtest_start_end_date[0] = arrow.get(end_date).shift(days=-int(count)-tuning_bars).strftime("%Y-%m-%d %H:%M:%S")
+        #     elif period == "1m":
+        #         if arrow.get(self.backtest_start_end_date[0]) > arrow.get(end_date).shift(minutes=-int(count)-tuning_bars):
+        #             self.backtest_start_end_date[0] = arrow.get(end_date).shift(minutes=-int(count)-tuning_bars).strftime("%Y-%m-%d %H:%M:%S")
+        # elif start_date is not None:
+        #     if period == "1d":
+        #         if arrow.get(self.backtest_start_end_date[0]) > arrow.get(start_date).shift(days=-tuning_bars):
+        #             self.backtest_start_end_date[0] = arrow.get(start_date).shift(days=-tuning_bars).strftime("%Y-%m-%d %H:%M:%S")
+        #     elif period == "1m":
+        #         if arrow.get(self.backtest_start_end_date[0]) > arrow.get(start_date).shift(minutes=-tuning_bars):
+        #             self.backtest_start_end_date[0] = arrow.get(start_date).shift(minutes=-tuning_bars).strftime("%Y-%m-%d %H:%M:%S")
+        # if arrow.get(end_date) > arrow.get(self.backtest_start_end_date[1]):
+        #     logger.error(f"end_date={end_date}大于backtest_end_date={self.backtest_start_end_date[1]}")
+        #     self.backtest_start_end_date[1] = arrow.get(end_date).shift(days=10).strftime("%Y-%m-%d %H:%M:%S")
+        
+        # if period not in self.cached_frames.keys():
+        #     self.cached_frames[period] = pd.DataFrame(columns = ['stock_code','trade_date','open', 'high', 'low', 'close', 'volume', 'amount'])
+        # #""""""""""""""""""""""""
+        # #查询缓存是否命中
+        # #""""""""""""""""""""""""
+        # def query_if_cached(security, period, start_date, end_date):
+        #     if security in self.cached_frames[period].stock_code.values:
+        #         tmpdf = self.cached_frames[period]
+        #         tmpdf = tmpdf[tmpdf.stock_code == security]
+        #         trade_date_min = tmpdf['trade_date'].min()
+        #         trade_date_max = tmpdf['trade_date'].max()
+        #         if start_date is not None:
+        #             if trade_date_min <= start_date and trade_date_max >= end_date:
+        #                 return True
+        #         else:
+        #             if trade_date_max >= end_date:
+        #                 return True
+        #         logger.error(f"未命中缓存，查询数据库{security}的{period}数据，trade_date_min={trade_date_min}, trade_date_max={trade_date_max}, start_date={start_date}, end_date={end_date}")
+        #     return False
+        # #""""""""""""""""""""""""
+        # #获取缓存数据
+        # #""""""""""""""""""""""""
+        # def get_cached_df(security, period, start_date, end_date):
+        #     if start_date is not None:
+        #         return self.cached_frames[period][(self.cached_frames[period].trade_date >= start_date) \
+        #                                 & (self.cached_frames[period].trade_date < end_date) \
+        #                                     & (self.cached_frames[period].stock_code == security)]
+        #     else:
+        #         return self.cached_frames[period][(self.cached_frames[period].trade_date < end_date) \
+        #                                     & (self.cached_frames[period].stock_code == security)]
+        # #""""""""""""""""""""""""
   
-        raw_df = None
-        #1.命中缓存，直接返回
-        if query_if_cached(security, period, start_date, end_date):
-            raw_df = get_cached_df(security, period, start_date, end_date)
-            logger.info(f"命中缓存，直接返回{security}的{period}数据，start_date={start_date}, end_date={end_date}")
-        else:
-            #2.未命中缓存，从数据库查询；查询后，缓存到period对应的DataFrame中
-            #2.1 查询后也需要检查下是否命中缓存，避免数据缺失
+        # raw_df = None
+        # #1.命中缓存，直接返回
+        # if query_if_cached(security, period, start_date, end_date):
+        #     raw_df = get_cached_df(security, period, start_date, end_date)
+        #     logger.info(f"命中缓存，直接返回{security}的{period}数据，start_date={start_date}, end_date={end_date}")
+        # else:
+        #     #2.未命中缓存，从数据库查询；查询后，缓存到period对应的DataFrame中
+        #     #2.1 查询后也需要检查下是否命中缓存，避免数据缺失
 
-            with self._get_mysql_connection() as conn:
-                sql = f"""select stock_code, trade_date,open_price, high_price, low_price, close_price, volume, amount
-                    from trade_stock_{period}
-                    where stock_code in ('{security}') 
-                    and trade_date between '{self.backtest_start_end_date[0]}' and '{self.backtest_start_end_date[1]}'
-                    order by stock_code, trade_date desc"""
-                logger.error(sql)
-                df = pd.read_sql(
-                    sql,
-                    conn
-                )
-                df.columns = ['stock_code','trade_date','open', 'high', 'low', 'close', 'volume', 'amount']
-                self.cached_frames[period] = self.cached_frames[period][self.cached_frames[period]['stock_code'] != security]
-                self.cached_frames[period] = pd.concat([self.cached_frames[period], df], axis=0)
-                if query_if_cached(security, period, start_date, end_date):
-                    raw_df = get_cached_df(security, period, start_date, end_date)
-                    logger.info(f"通过数据库查询，返回{security}的{period}数据，start_date={start_date}, end_date={end_date}")
-                
-        if raw_df is None:
-            if self.auto_download:
-                xt.download_history_data(stock_code=security, period=period)
-
-            raw_df = self._fetch_local_data(
-                xt,
-                security=security,
-                period=period,
-                start_time=start_str,
-                end_time=end_str,
-                count=count,
-                dividend_type="none",
-            )
-            logger.info(f"从xtdata读取{security}的{period}数据，start_date={start_date}, end_date={end_date}")
-            
-            if raw_df.empty:
-                return raw_df
+        #     with self._get_mysql_connection() as conn:
+        #         sql = f"""select stock_code, trade_date,open_price, high_price, low_price, close_price, volume, amount
+        #             from trade_stock_{period}
+        #             where stock_code in ('{security}') 
+        #             and trade_date between '{self.backtest_start_end_date[0]}' and '{self.backtest_start_end_date[1]}'
+        #             order by stock_code, trade_date desc"""
+        #         logger.error(sql)
+        #         df = pd.read_sql(
+        #             sql,
+        #             conn
+        #         )
+        #         df.columns = ['stock_code','trade_date','open', 'high', 'low', 'close', 'volume', 'amount']
+        #         self.cached_frames[period] = self.cached_frames[period][self.cached_frames[period]['stock_code'] != security]
+        #         self.cached_frames[period] = pd.concat([self.cached_frames[period], df], axis=0)
+        #         if query_if_cached(security, period, start_date, end_date):
+        #             raw_df = get_cached_df(security, period, start_date, end_date)
+        #             logger.info(f"通过数据库查询，返回{security}的{period}数据，start_date={start_date}, end_date={end_date}")
+        ""        
+        
+        
+        check_start = time.time()
+        raw_df = self._fetch_local_data(
+            xt,
+            security=security,
+            period=period,
+            start_time=start_str,
+            end_time=end_str,
+            count=count,
+            dividend_type="none",
+        )
+        check_end = time.time()
+        logger.error(f"bbbbbbbbbb111111[get_price] 检查耗时: {(check_end - check_start)*1000:.2f}ms")
+        logger.info(f"读取{security}的{period}数据，start_date={start_date}, end_date={end_date}")
+        
+        if raw_df.empty:
+            return raw_df
         if fq == "pre":
             # Prefer xtquant built-in front-ratio (前复权) first, then anchor to ref date
             # This ensures parity with JQData when a pre_factor_ref_date is provided.
@@ -523,7 +535,8 @@ class MySQLProvider(DataProvider):
             df = self._round_price_columns(df, decimals)
         else:
             df = raw_df
-
+        check_end = time.time()
+        logger.error(f"bbbbbbbbbb222222[get_price] {fq} fq检查耗时: {(check_end - check_start)*1000:.2f}ms")
         # 兼容 JQData 的 skip_paused=False 行为：填充停牌日数据
         # QMT 不返回停牌日的数据，但 JQData 会返回（volume=0, paused=1）
         # 当 skip_paused=False 且有 end_date 时，检查是否需要填充停牌日
@@ -541,7 +554,8 @@ class MySQLProvider(DataProvider):
             for f in missing:
                 df[f] = 0.0
             df = df[fields]
-
+        check_end = time.time()
+        logger.error(f"bbbbbbbbbb22222[get_price] 检查耗时: {(check_end - check_start)*1000:.2f}ms")
         return df
 
     def _fill_paused_days(
@@ -724,6 +738,71 @@ class MySQLProvider(DataProvider):
         # Fall back to 2
         return 2
 
+    def _query_if_cached(self,security, table_name, start_date, end_date):
+        """
+        查询缓存是否命中
+        """
+        if security in self.cached_frames[table_name].stock_code.values:
+            tmpdf = self.cached_frames[table_name]
+            tmpdf = tmpdf[tmpdf.stock_code == security]
+            trade_date_min = tmpdf['trade_date'].min()
+            trade_date_max = tmpdf['trade_date'].max()      
+            if start_date is not None:
+                if trade_date_min <= start_date and trade_date_max >= end_date:
+                    return True
+            else:
+                if trade_date_max >= end_date:
+                    return True
+            logger.error(f"未命中缓存，查询数据库{security}的{table_name}数据，trade_date_min={trade_date_min}, trade_date_max={trade_date_max}, start_date={start_date}, end_date={end_date}")
+        return False
+    def _get_cached_df(self,security, table_name, start_date, end_date):
+        #""""""""""""""""""""""""
+        #获取缓存数据
+        #""""""""""""""""""""""""
+        ss = time.time()
+        df = self.cached_frames[table_name][(self.cached_frames[table_name].trade_date >= start_date) \
+                                    & (self.cached_frames[table_name].trade_date <= end_date) \
+                                        & (self.cached_frames[table_name].stock_code == security)]
+        se = time.time()
+        logger.error(f"ddd3333[abc] 检查耗时: {(se - ss)*1000:.2f}ms")
+        
+        df = df.sort_values(by='time', ascending=True)
+        se = time.time()
+        logger.error(f"ddd3333[abcd] 检查耗时: {(se - ss)*1000:.2f}ms") 
+        return df   
+    def _fetch_data_from_db(self, security, table_name, use_start_dt, use_end_dt):
+        check_start = time.time()
+        raw_df = None
+        
+        #""""""""""""""""""""""""
+        #1.命中缓存，直接返回
+        if self._query_if_cached(security, table_name, use_start_dt, use_end_dt):
+            raw_df = self._get_cached_df(security, table_name, use_start_dt, use_end_dt)
+            logger.debug(f"命中缓存，直接返回{security}的{table_name}数据，start_date={use_start_dt}, end_date={use_end_dt}")
+            check_end = time.time()
+            logger.error(f"cccc2222[abc] 检查耗时: {(check_end - check_start)*1000:.2f}ms")
+        else:
+            #2.未命中缓存，从数据库查询；查询后，缓存到period对应的DataFrame中
+            #2.1 查询后也需要检查下是否命中缓存，避免数据缺失
+
+            with self._get_mysql_connection() as conn:
+                sql = f"""select stock_code, trade_date,UNIX_TIMESTAMP(trade_date)*1000 as time,open_price, high_price, low_price, close_price, volume, amount
+                    from {table_name}
+                    where stock_code in ('{security}') 
+                    and trade_date between '{self.backtest_start_end_date[0]}' and '{self.backtest_start_end_date[1]}'
+                    """
+                #logger.error(sql)
+                df = pd.read_sql(
+                    sql,
+                    conn
+                )
+                df.columns = ['stock_code','trade_date','time','open', 'high', 'low', 'close', 'volume', 'amount']  
+                self.cached_frames[table_name] = self.cached_frames[table_name][self.cached_frames[table_name]['stock_code'] != security]
+                self.cached_frames[table_name] = pd.concat([self.cached_frames[table_name], df], axis=0)
+                if self._query_if_cached(security, table_name, use_start_dt, use_end_dt):
+                    raw_df = self._get_cached_df(security, table_name, use_start_dt, use_end_dt)
+                    logger.info(f"通过数据库查询，返回{security}的{table_name}数据，start_date={use_start_dt}, end_date={use_end_dt}")
+        return raw_df
     def _fetch_local_data(
         self,
         xt,
@@ -740,6 +819,7 @@ class MySQLProvider(DataProvider):
         # 解决方案：当同时指定 end_time 和 count 时，不传 count 给 QMT，
         # 而是先获取到 end_time 的完整数据，再用 tail(count) 截取。
         # 这样可以确保停牌日的数据也被包含在内。
+        check_start = time.time()
         use_count_in_xt = count
         use_start_time = start_time
         
@@ -753,7 +833,10 @@ class MySQLProvider(DataProvider):
             try:
                 end_dt = pd.to_datetime(end_time)
                 buffer_days = max(count * 2, 30)  # 取 count*2 和 30 的较大值
-                start_dt = end_dt - pd.Timedelta(days=buffer_days)
+                if period == '1m':
+                    start_dt = end_dt - pd.Timedelta(days=round(count * 2/240)+5)
+                else:
+                    start_dt = end_dt - pd.Timedelta(days=buffer_days)
                 use_start_time = start_dt.strftime("%Y%m%d")
                 # 将 end_time 往后推 10 天，确保停牌日也能被包含（QMT 行为不一致，需要更大的缓冲）
                 use_end_time = (end_dt + pd.Timedelta(days=10)).strftime("%Y%m%d")
@@ -770,31 +853,52 @@ class MySQLProvider(DataProvider):
                 use_count_in_xt = -1
             except Exception:
                 pass
+        use_start_dt = arrow.get(use_start_time).datetime.replace(tzinfo=None)
+        use_end_dt = arrow.get(use_end_time).datetime.replace(tzinfo=None)
+        check_end = time.time()
+        logger.error(f"cccc111111[abc] 检查耗时: {(check_end - check_start)*1000:.2f}ms")
         
-        # logger.debug(
-        #     f"QMT _fetch_local_data: 调用 xt.get_local_data(stock_list=[{security}], "
-        #     f"count={use_count_in_xt or -1}, period={period}, "
-        #     f"start_time={use_start_time}, end_time={end_time}, dividend_type={dividend_type})"
-        # )
-        try:
-            data = xt.get_local_data(
-                stock_list=[security],
-                count=use_count_in_xt or -1,
-                period=period,
-                start_time=use_start_time,
-                end_time=end_time,
-                dividend_type=dividend_type,
-            )
-        except Exception as e:
-            logger.error(
-                f"QMT _fetch_local_data: xt.get_local_data 调用失败: {type(e).__name__}: {e} "
-                f"(security={security}, period={period}, start_time={use_start_time}, end_time={end_time})"
-            )
-            raise
+        #如果有count，需要向前调整start_date，尽量多取数据
+        tuning_bars = 10 #调和日期，在count的基础上再向前推10个bars
+        if use_start_dt and use_end_dt:
+            self.backtest_start_end_date[0] = min(arrow.get(use_start_dt),arrow.get(self.backtest_start_end_date[0])).shift(days=-tuning_bars).strftime('%Y-%m-%d %H:%M:%S')
+            self.backtest_start_end_date[1] = max(arrow.get(use_end_dt),arrow.get(self.backtest_start_end_date[1])).shift(days=tuning_bars).strftime('%Y-%m-%d %H:%M:%S')
         
-        #logger.debug(f"QMT _fetch_local_data: xt.get_local_data 返回 data.keys()={list(data.keys()) if data else None}")
         
-        df = data.get(security)
+                
+        if dividend_type == 'none':
+            table_name = f"trade_stock_{period}" 
+        else:
+            table_name = f"trade_stock_{period}" 
+            #table_name = f"trade_stock_{period}_{dividend_type}" 
+        if table_name not in self.cached_frames.keys():
+            self.cached_frames[table_name] = pd.DataFrame(columns = ['stock_code','time','open', 'high', 'low', 'close', 'volume', 'amount'])
+
+        raw_df = self._fetch_data_from_db(security, table_name, use_start_dt, use_end_dt)
+        
+        if raw_df is None:
+            try:
+                if self.auto_download:
+                    xt.download_history_data(stock_code=security, period=period)
+                data = xt.get_local_data(
+                    stock_list=[security],
+                    count=use_count_in_xt or -1,
+                    period=period,
+                    start_time=use_start_time,
+                    end_time=end_time,
+                    dividend_type=dividend_type,
+                )
+            except Exception as e:
+                logger.error(
+                    f"QMT _fetch_local_data: xt.get_local_data 调用失败: {type(e).__name__}: {e} "
+                    f"(security={security}, period={period}, start_time={use_start_time}, end_time={end_time})"
+                )
+                raise
+            
+            #logger.debug(f"QMT _fetch_local_data: xt.get_local_data 返回 data.keys()={list(data.keys()) if data else None}")
+            
+            raw_df = data.get(security)
+        df = raw_df
         if df is None or df.empty:
             #logger.debug(f"QMT _fetch_local_data: 返回空 DataFrame (df={df})")
             return pd.DataFrame()
@@ -830,6 +934,7 @@ class MySQLProvider(DataProvider):
                     # 日线数据，index 已经 normalize 为当天 00:00:00
                     # 需要包含 end_time 当天的数据，所以用 <= end_dt.normalize()
                     end_dt_normalized = end_dt.normalize()
+                    
                     df = df[df.index <= end_dt_normalized]
                 else:
                     df = df[df.index <= end_dt]
@@ -839,7 +944,8 @@ class MySQLProvider(DataProvider):
             # 然后再 tail(count)
             df = df.tail(count)
             #logger.debug(f"QMT _fetch_local_data: 截取后 df.index={df.index.tolist()}")
-        
+        check_end = time.time()
+        logger.error(f"cccc3333[abc] 检查耗时: {(check_end - check_start)*1000:.2f}ms")
         return df
 
     @classmethod
@@ -1031,9 +1137,9 @@ class MySQLProvider(DataProvider):
                 self.backtest_start_end_date[0] = start_date
         if end_date is not None:
             if self.backtest_start_end_date[1] is not None and arrow.get(end_date) > arrow.get(self.backtest_start_end_date[1]):
-                self.backtest_start_end_date[1] = arrow.get(end_date).strftime("%Y-%m-%d %H:%M:%S")
+                self.backtest_start_end_date[1] = arrow.get(end_date).shift(days=10).strftime("%Y-%m-%d %H:%M:%S")
             elif self.backtest_start_end_date[1] is None:
-                self.backtest_start_end_date[1] = arrow.get(end_date).strftime("%Y-%m-%d %H:%M:%S")
+                self.backtest_start_end_date[1] = arrow.get(end_date).shift(days=10).strftime("%Y-%m-%d %H:%M:%S")
 
         def _fetch(kw: Dict[str, Any]) -> List[datetime]:
             xt = self._ensure_xtdata()

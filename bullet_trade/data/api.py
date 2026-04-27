@@ -50,6 +50,8 @@ def _normalize_provider_name(name: Optional[str]) -> str:
         return "remote_qmt"
     if lowered in ("mysql"):
         return "mysql"
+    if lowered in ("qmt-cache",'miniqmt-cache','qmtcache','miniqmtcache','qmt_cache','miniqmt_cache'):
+        return "qmt-cache"
     
     return lowered
 
@@ -86,7 +88,11 @@ def _create_provider(provider_name: Optional[str] = None, overrides: Optional[Di
         provider_cfg = dict(config.get('mysql', {}) or {})
         provider_cfg.update(overrides)
         return MySQLProvider(provider_cfg)
-    
+    if target in ('qmt-cache'):
+        from .providers.miniqmt_cache import QMTCacheProvider
+        provider_cfg = dict(config.get('qmt-cache', {}) or {})  
+        provider_cfg.update(overrides)
+        return QMTCacheProvider(provider_cfg)
     raise ValueError(f"未知的数据提供者: {provider_name}")
 
 
