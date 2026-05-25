@@ -725,8 +725,8 @@ class QMTCacheProvider(DataProvider):
                 use_count_in_xt = -1
             except Exception:
                 pass
-        use_start_dt = arrow.get(use_start_time).datetime.replace(tzinfo=None)
-        use_end_dt = arrow.get(use_end_time).datetime.replace(tzinfo=None)
+        use_start_dt = pd.to_datetime(use_start_time).replace(tzinfo=None)
+        use_end_dt = pd.to_datetime(use_end_time).replace(tzinfo=None)
         #如果有count，需要向前调整start_date，尽量多取数据
         tuning_bars = 10 #调和日期，在count的基础上再向前推10个bars
 
