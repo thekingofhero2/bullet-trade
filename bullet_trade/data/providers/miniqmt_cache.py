@@ -623,7 +623,7 @@ class QMTCacheProvider(DataProvider):
                 if trade_date_max >= end_date:
                     return_f = True
             if not return_f:
-                logger.debug(f"未命中缓存，查询数据库{security}的{table_name}数据，trade_date_min={trade_date_min}, trade_date_max={trade_date_max}, start_date={start_date}, end_date={end_date}")
+                logger.error(f"未命中缓存，查询数据库{security}的{table_name}数据，trade_date_min={trade_date_min}, trade_date_max={trade_date_max}, start_date={start_date}, end_date={end_date}")
 
         return return_f
     def _get_cached_df(self,security, table_name, start_date, end_date):
@@ -731,8 +731,8 @@ class QMTCacheProvider(DataProvider):
         tuning_bars = 10 #调和日期，在count的基础上再向前推10个bars
 
         if use_start_dt and end_time:
-            self.backtest_start_end_date[0] = min(arrow.get(use_start_dt),arrow.get(self.backtest_start_end_date[0])).strftime('%Y%m%d')
-            self.backtest_start_end_date[1] = max(arrow.get(use_end_dt),arrow.get(self.backtest_start_end_date[1])).strftime('%Y%m%d')
+            self.backtest_start_end_date[0] = min(arrow.get(use_start_dt).shift(days=-1),arrow.get(self.backtest_start_end_date[0])).strftime('%Y%m%d')
+            self.backtest_start_end_date[1] = max(arrow.get(use_end_dt).shift(days=1),arrow.get(self.backtest_start_end_date[1])).strftime('%Y%m%d')
 
         raw_df = self._fetch_data_from_cache(xt,security, period, use_start_time,use_count_in_xt, end_time,dividend_type)
         if raw_df is None:
