@@ -617,6 +617,8 @@ class QMTCacheProvider(DataProvider):
             trade_date_min = tmpdf.index.min()#tmpdf['trade_date'].min()
             trade_date_max = tmpdf.index.max() #tmpdf['trade_date'].max()      
             if start_date is not None:
+                if len(start_date) == 8:
+                    start_date = start_date + '093000'
                 if trade_date_min <= start_date and trade_date_max >= end_date:
                     return_f = True
             else:
@@ -731,6 +733,9 @@ class QMTCacheProvider(DataProvider):
         tuning_bars = 10 #调和日期，在count的基础上再向前推10个bars
 
         if use_start_dt and end_time:
+            if self.backtest_start_end_date[0] is None or self.backtest_start_end_date[1] is None:
+                self.backtest_start_end_date = [use_start_dt, use_end_dt]
+            
             self.backtest_start_end_date[0] = min(arrow.get(use_start_dt).shift(days=-1),arrow.get(self.backtest_start_end_date[0])).strftime('%Y%m%d')
             self.backtest_start_end_date[1] = max(arrow.get(use_end_dt).shift(days=1),arrow.get(self.backtest_start_end_date[1])).strftime('%Y%m%d')
 
